@@ -1,0 +1,1 @@
+"""LivePortrait MIT core at 9b294b3d0536135442ea73cb01e6cb3ca7029dd3."""

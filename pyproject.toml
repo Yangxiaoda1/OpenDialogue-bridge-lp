@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opendialogue-bridge-lp"
+version = "1.0.0"
+description = "Streaming DyStream motion to LivePortrait, Bridge + LivePortrait joint step 20000"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.2", "numpy>=1.23", "Pillow>=9"]
+
+[tool.setuptools.packages.find]
+include = ["bridge_lp*", "training*"]
+
+[tool.setuptools.package-data]
+"training" = ["hq_order.tsv.gz"]
+"bridge_lp.liveportrait" = ["LICENSE"]

@@ -1,0 +1,13 @@
+--- a/omni_avatar_interactive_v2.py
++++ b/omni_avatar_interactive_v2.py
+@@ -216,5 +216,9 @@
++        render_target = base.render_worker
++        if os.getenv("OPENVA_BRIDGE_LP") == "1":
++            from bridge_lp.worker import render_worker as render_target
++
+         self.render_p = self.ctx.Process(
+-            target=base.render_worker,
++            target=render_target,
+             args=(wa, self.anchor_q, self.motion_q, self.frame_q),
+             daemon=True,
+         )
