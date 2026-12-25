@@ -16,23 +16,30 @@ class RealtimeTests(unittest.TestCase):
         self.assertEqual(joint["DYSTREAM_FOLD_EMA"], "1")
 
     def test_listener_override_keeps_renderer(self):
-        for mode in ("1", "2"):
+        for mode in MODES:
             enabled = settings(mode, True)
             disabled = settings(mode, False)
             self.assertEqual(enabled.pop("OPENVA_RGLA"), "1")
             self.assertEqual(disabled.pop("OPENVA_RGLA"), "0")
             self.assertEqual(enabled, disabled)
 
-    def test_pending_mode_never_starts_gpt(self):
+    def test_cascade_uses_lia_and_listener(self):
         self.assertIn("3", MODES)
-        with self.assertRaisesRegex(NotImplementedError, "pending"):
-            settings("3")
+        cfg = settings("3")
+        self.assertEqual(cfg["OPENVA_MODE"], "3")
+        self.assertEqual(cfg["OPENVA_BRIDGE_LP"], "0")
+        self.assertEqual(cfg["OPENVA_RGLA"], "1")
+        self.assertEqual(cfg["ENGINE_LISTENER_AUDIO"], "1")
         with self.assertRaises(ValueError):
             settings("4")
 
     def test_bundled_assets(self):
         for relative in (
             "app.py",
+            "cascade_runtime.py",
+            "pipecat_dystream/mse_session.py",
+            "voice_service/voxcpm2_server.py",
+            "configs/infra_20786.env.example",
             "gptlive_webrtc_server.py",
             "weights-manifest.json",
             "tools/visualization_0416/configs/audio_head_animator.yaml",

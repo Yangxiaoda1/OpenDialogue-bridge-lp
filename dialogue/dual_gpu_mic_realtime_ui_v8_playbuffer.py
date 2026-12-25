@@ -900,6 +900,9 @@ def render_worker(args, anchor_q, motion_q, frame_q):
         torch.cuda.synchronize()
     fe0 = time.perf_counter()
     face_feat = face_encoder(ref_img_tensor).detach()
+    if os.getenv("OPENVA_MODE") == "3":
+        face_encoder.cpu()
+        app._vis_ctx["motion_encoder"].cpu()
     if torch.cuda.is_available():
         torch.cuda.synchronize()
     fe1 = time.perf_counter()

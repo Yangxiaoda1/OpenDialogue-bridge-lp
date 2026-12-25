@@ -201,9 +201,12 @@
       try {
         const resp = await fetch('/health', {cache: 'no-store'});
         const info = await resp.json();
-        const model = info.renderer === 'bridge-lp' ? 'Bridge + LivePortrait' : 'DyStream + LIA';
+        const model = info.renderer === 'bridge-lp' ? 'Bridge + LivePortrait'
+          : info.renderer === 'hd-lia' ? 'DyStream + HD-LIA' : 'DyStream + LIA';
+        const backend = info.dialog_backend === 'custom_cascade' ? 'ASR + VAD + LLM + TTS' : 'GPT-Live';
+        document.title = 'OpenDialogue · ' + backend;
         document.getElementById('pipeline').textContent =
-          'GPT-Live · ' + model + (info.rgla ? ' · 倾听增强' : '');
+          backend + ' · ' + model + (info.rgla ? ' · 倾听增强' : '');
         if (resp.ok && info.frame_ready) {
           connectBtn.disabled = false;
           setStatus('模型已就绪，请点击开始对话');

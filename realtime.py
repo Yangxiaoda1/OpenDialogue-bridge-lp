@@ -10,21 +10,18 @@ HOST = ROOT / "dialogue"
 MODES = {
     "1": "GPT-Live + DyStream/LIA",
     "2": "GPT-Live + DyStream + Bridge/LivePortrait",
-    "3": "ASR + VAD + LLM + TTS + DyStream (pending)",
+    "3": "Paraformer + Silero + LLM + VoxCPM2 + DyStream",
 }
 
 
 def settings(mode, listener=None):
-    if mode == "3":
-        raise NotImplementedError(
-            "Mode 3 is reserved for the ASR/VAD/LLM/TTS pipeline. Its code is pending."
-        )
     bridge = mode == "2"
-    if mode not in ("1", "2"):
+    if mode not in MODES:
         raise ValueError("Unknown mode")
     if listener is None:
-        listener = bridge
+        listener = mode != "1"
     return {
+        "OPENVA_MODE": mode,
         "OPENVA_BRIDGE_LP": str(int(bridge)),
         "OPENVA_RGLA": str(int(listener)),
         "DYSTREAM_FOLD_EMA": "1",
@@ -50,7 +47,7 @@ def main():
         "--listener",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="RGLA (default on for mode 2)",
+        help="RGLA (default on for modes 2 and 3)",
     )
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--host", default="127.0.0.1")
@@ -58,17 +55,26 @@ def main():
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Validate assets and imports, without connecting to GPT-Live",
+        help="Validate assets and imports, without making a dialogue request",
     )
     args = parser.parse_args()
-    try:
-        config = settings(args.mode, args.listener)
-    except NotImplementedError as exc:
-        parser.error(str(exc))
+    config = settings(args.mode, args.listener)
+    cascade = args.mode == "3"
+    sys.path.insert(0, str(HOST))
     from dotenv import load_dotenv
 
     load_dotenv(args.env, override=False)
     os.environ.update(config)
+    if cascade:
+        from cascade_runtime import configure, validate
+
+        try:
+            configure(os.environ, ROOT.parent / "hf")
+            validate(os.environ, args.check)
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        os.environ.pop("OPENVA_HD_LIA_CKPT", None)
     for name, value in dict(
         WEBRTC_H264_ENCODER="libx264",
         WEBRTC_UDP_RELAY_URL="",
@@ -109,9 +115,12 @@ def main():
     ):
         if os.getenv(name):
             os.environ[name] = str(Path(os.environ[name]).expanduser().resolve())
-    key = any(os.getenv(name, "").strip() for name in ("GPT_LIVE_API_KEY", "OPENAI_API_KEY"))
+    key_name = "PIPECAT_LLM_API_KEY" if cascade else "GPT_LIVE_API_KEY"
+    key = bool(os.getenv(key_name, "").strip())
+    if not cascade:
+        key = key or bool(os.getenv("OPENAI_API_KEY", "").strip())
     if not args.check and not key:
-        parser.error("Set GPT_LIVE_API_KEY or OPENAI_API_KEY in .env")
+        parser.error(f"Set {key_name} in .env")
     import subprocess
 
     for name in (
@@ -158,13 +167,35 @@ def main():
     print(MODES[args.mode], "RGLA", config["OPENVA_RGLA"], flush=True)
     os.chdir(HOST)
     if args.check:
-        sys.path.insert(0, str(HOST))
         import gptlive_webrtc_server
-        from pipecat_dystream.gpt_live.speech_gate import build_silero_scorer
 
-        build_silero_scorer()
+        if cascade:
+            import pipecat_dystream.mse_session
+            import pipecat_dystream.custom_cascade
+            import funasr
+            from cascade_runtime import tts_environment
+
+            if os.environ["OPENVA_START_TTS"] == "1":
+                subprocess.run(
+                    [
+                        os.getenv("VOXCPM_PYTHON") or sys.executable,
+                        "-c",
+                        "from voxcpm import VoxCPM",
+                    ],
+                    env=tts_environment(),
+                    check=True,
+                )
+            if os.getenv("OPENVA_HD_LIA_CKPT"):
+                from hd_lia import generator_state
+
+                generator_state(os.environ["OPENVA_HD_LIA_CKPT"])
+        else:
+            from pipecat_dystream.gpt_live.speech_gate import build_silero_scorer
+
+            build_silero_scorer()
         print(
-            "CUDA, weights, WebRTC and VAD OK. GPT-Live credential",
+            "CUDA, assets and imports OK.",
+            key_name,
             "configured" if key else "absent",
             "(no network test)",
         )

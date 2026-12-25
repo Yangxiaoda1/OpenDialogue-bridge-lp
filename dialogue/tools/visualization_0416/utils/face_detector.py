@@ -1,6 +1,4 @@
 import mediapipe as mp
-from mediapipe import solutions
-from mediapipe.framework.formats import landmark_pb2
 import numpy as np
 import cv2
 
@@ -31,6 +29,8 @@ def convert_bbox_to_square_bbox(bbox, max_h, max_w, scale=1.0):
 
 
 def draw_landmarks_on_image(rgb_image, detection_result):
+    from mediapipe import solutions
+    from mediapipe.framework.formats import landmark_pb2
     face_landmarks_list = detection_result.face_landmarks
     annotated_image = np.copy(rgb_image)
 

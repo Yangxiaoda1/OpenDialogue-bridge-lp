@@ -1,4 +1,4 @@
-"""Single-GPU SmallWebRTC (UDP) server for GPT-Live + DyStream."""
+"""Shared WebRTC server for GPT-Live and OpenVA cascade calls."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ class ActiveWebRTCSession:
         engine: RealtimeMSEEngine,
         pc: RTCPeerConnection,
         media_client: DyStreamWebRTCClient,
-        gpt_live: GPTLiveDuplexSession,
+        dialog: Any,
         relay_url: str,
         target_ip: str,
         relay_ports: list[int],
@@ -110,7 +110,7 @@ class ActiveWebRTCSession:
         self.engine = engine
         self.pc = pc
         self.media_client = media_client
-        self.gpt_live = gpt_live
+        self.dialog = dialog
         self.relay_url = relay_url
         self.target_ip = target_ip
         self.relay_ports = relay_ports
@@ -131,10 +131,10 @@ class ActiveWebRTCSession:
             except asyncio.CancelledError:
                 pass
         try:
-            await self.gpt_live.interrupt(reason="manual")
+            await self.dialog.interrupt(reason="manual")
         except Exception:
             pass
-        await self.gpt_live.close()
+        await self.dialog.close()
         try:
             await self.pc.close()
         except Exception:
@@ -159,7 +159,13 @@ async def lifespan(app: FastAPI):
     app.state.session_lock = asyncio.Lock()
     app.state.active_session = None
     app.state.voice_cloner = None
-    if os.getenv("GPT_LIVE_VC_ENABLED", "0").strip() == "1":
+    app.state.cascade = None
+    if os.getenv("OPENVA_MODE") == "3":
+        import logging
+        logging.getLogger("aioice").setLevel(logging.WARNING)
+        from cascade_runtime import CascadeRuntime
+        app.state.cascade = CascadeRuntime()
+    elif os.getenv("GPT_LIVE_VC_ENABLED", "0").strip() == "1":
         vc_root = os.getenv("GPT_LIVE_VC_ROOT", str(ROOT_DIR.parent / "third_party/MeanVC2")).strip()
         vc_emb = os.getenv("GPT_LIVE_VC_SPK_EMB_PATH", str(ROOT_DIR / "assets_vc/voice_reference_spk_emb.pt")).strip()
         vc_model = os.getenv("GPT_LIVE_VC_MODEL", "120ms").strip()
@@ -176,13 +182,21 @@ async def lifespan(app: FastAPI):
         )
     engine.log(f"[WEBRTC SERVER] initialized port={port} stride={_env_int('PIPE_FRAME_STRIDE', 2)} vc_enabled={app.state.voice_cloner is not None}")
     try:
+        if app.state.cascade is not None:
+            await app.state.cascade.start()
         yield
     finally:
         active = app.state.active_session
         app.state.active_session = None
-        if active is not None:
-            await active.close()
-        engine.shutdown()
+        try:
+            if active is not None:
+                await active.close()
+        finally:
+            try:
+                if app.state.cascade is not None:
+                    await app.state.cascade.close()
+            finally:
+                engine.shutdown()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -199,9 +213,14 @@ async def health():
     engine: RealtimeMSEEngine = app.state.engine
     snap = engine.health_snapshot()
     snap["transport"] = "smallwebrtc_udp"
-    snap["dialog_backend"] = "gpt_live"
-    snap["loopback"] = os.getenv("GPT_LIVE_BASE_URL", "").startswith("http://127.0.0.1:")
+    cascade = app.state.cascade
+    snap["dialog_backend"] = "custom_cascade" if cascade else "gpt_live"
+    if cascade and cascade.tts is not None and cascade.tts.returncode is not None:
+        snap.update(status="degraded", launch_ready=False, tts_error="VoxCPM2 stopped")
+    snap["loopback"] = not cascade and os.getenv("GPT_LIVE_BASE_URL", "").startswith("http://127.0.0.1:")
     snap["renderer"] = "bridge-lp" if os.getenv("OPENVA_BRIDGE_LP") == "1" else "dystream"
+    if cascade and os.getenv("OPENVA_HD_LIA_CKPT"):
+        snap["renderer"] = "hd-lia"
     snap["rgla"] = os.getenv("OPENVA_RGLA") == "1"
     active: ActiveWebRTCSession | None = app.state.active_session
     if active is not None:
@@ -211,7 +230,7 @@ async def health():
             "video_encoder": active.video_encoder.backend if active.video_encoder else "default",
             "media": active.media_client.stats(),
         }
-        snap["dialog_session"] = active.gpt_live.health_snapshot()
+        snap["dialog_session"] = active.dialog.health_snapshot()
     return JSONResponse(snap, status_code=200 if snap["status"] == "ok" else 503)
 
 
@@ -220,7 +239,7 @@ async def api_interrupt():
     active: ActiveWebRTCSession | None = app.state.active_session
     if active is None:
         return {"dropped": 0}
-    dropped = await active.gpt_live.interrupt(reason="manual")
+    dropped = await active.dialog.interrupt(reason="manual")
     return {"dropped": dropped}
 
 
@@ -251,13 +270,17 @@ async def api_offer(payload: OfferPayload):
             preroll_slots=_env_int("WEBRTC_AV_PREROLL_SLOTS", 0),
             initial_rgb=engine.latest_frame,
         )
-        gpt_live = GPTLiveDuplexSession(
-            engine,
-            engine.log,
-            instructions=payload.instruction,
-            voice_cloner=app.state.voice_cloner,
-        )
-        gpt_live.start()
+        cascade = app.state.cascade
+        try:
+            dialog = (cascade.session(engine) if cascade else GPTLiveDuplexSession(
+                engine, engine.log, instructions=payload.instruction,
+                voice_cloner=app.state.voice_cloner,
+            ))
+            dialog.start()
+        except Exception:
+            await pc.close()
+            engine.log("[WEBRTC] could not initialize the dialogue session")
+            raise HTTPException(503, "Check dialogue backend configuration")
 
         pc.addTrack(media_client.audio_track)
         video_sender = pc.addTrack(media_client.video_track)
@@ -292,7 +315,7 @@ async def api_offer(payload: OfferPayload):
             engine=engine,
             pc=pc,
             media_client=media_client,
-            gpt_live=gpt_live,
+            dialog=dialog,
             relay_url=relay_url,
             target_ip=target_ip,
             relay_ports=[],
@@ -313,9 +336,9 @@ async def api_offer(payload: OfferPayload):
                     return
                 typ = obj.get("type")
                 if typ == "interrupt":
-                    loop.create_task(gpt_live.interrupt(reason="manual"))
-                elif typ == "client_telemetry":
-                    gpt_live.record_client_telemetry(obj)
+                    loop.create_task(dialog.interrupt(reason="manual"))
+                elif typ == "client_telemetry" and not cascade:
+                    dialog.record_client_telemetry(obj)
 
         @pc.on("track")
         def on_track(track):
@@ -333,7 +356,7 @@ async def api_offer(payload: OfferPayload):
                             pcm16 = bytes(out.planes[0])[:nbytes]
                             if pcm16:
                                 engine.enqueue_user_audio(pcm16)
-                                await gpt_live.send_audio(pcm16)
+                                await dialog.send_audio(pcm16)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -354,7 +377,7 @@ async def api_offer(payload: OfferPayload):
             await pc.setRemoteDescription(RTCSessionDescription(sdp=payload.sdp, type=payload.type))
             answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
-            await gpt_live.wait_ready(timeout=12.0)
+            await dialog.wait_ready(timeout=None if cascade else 12.0)
 
             raw_sdp = pc.localDescription.sdp
             udp_ports = extract_udp_host_ports(raw_sdp, target_ip=target_ip)
@@ -383,7 +406,8 @@ async def api_offer(payload: OfferPayload):
             return {"sdp": rewritten_sdp, "type": pc.localDescription.type}
         except Exception as exc:
             await session.close()
-            raise HTTPException(status_code=500, detail=repr(exc)) from exc
+            engine.log(f"[WEBRTC] startup failed: {type(exc).__name__}. Check TTS and LLM availability.")
+            raise HTTPException(503, "Dialogue startup failed. Check backend and model logs.") from exc
 
 
 def main() -> None:

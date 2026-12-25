@@ -134,7 +134,12 @@ def load_dystream_model():
     else:
         print(f"[DyStream] WARNING: Checkpoint not found at {ckpt_path}")
 
-    _dystream_model.eval().to(DEVICE)
+    _dystream_model.eval()
+    if os.getenv("OPENVA_MODE") == "3" and DEVICE.startswith("cuda") and _dystream_ema is None:
+        from inference_memory import place_motion_for_inference
+        print("[MOTION_MEMORY]", place_motion_for_inference(torch, _dystream_model, DEVICE))
+    else:
+        _dystream_model.to(DEVICE)
 
     # Noise scheduler
     _noise_scheduler = FlowMatchEulerDiscreteScheduler(
@@ -173,7 +178,16 @@ def load_visualization_model():
 
     checkpoint = torch.load(vis_ckpt, map_location="cpu")
     model.load_state_dict(checkpoint["state_dict"], strict=False)
+    cascade = os.getenv("OPENVA_MODE") == "3"
+    if cascade and os.getenv("OPENVA_HD_LIA_CKPT"):
+        from hd_lia import load_generator
+        load_generator(model.face_generator, os.environ["OPENVA_HD_LIA_CKPT"])
     model.eval().to(DEVICE)
+    if cascade:
+        if os.getenv("DYSTREAM_CACHE_SPECTRAL_NORM", "1") == "1":
+            from inference_memory import cache_renderer_spectral_norm
+            print("[RENDER_MEMORY] spectral norm cache:", cache_renderer_spectral_norm(torch, model.face_generator))
+        model.face_generator._release_render_intermediates = os.getenv("DYSTREAM_RELEASE_RENDER_INTERMEDIATES", "1") == "1"
 
     transform = T.Compose([
         T.Resize((512, 512)),
@@ -290,6 +304,17 @@ def crop_from_bbox(image, center, bbox, size=512):
 
 
 def process_image(image_pil, crop=True, union_bbox_scale=1.6):
+    """Release MediaPipe while its thread pool is still available."""
+    global _face_detector
+    try:
+        return _process_image(image_pil, crop, union_bbox_scale)
+    finally:
+        if _face_detector is not None:
+            detector, _face_detector = _face_detector, None
+            detector.detector.close()
+
+
+def _process_image(image_pil, crop, union_bbox_scale):
     """
     Process uploaded image: face detection, crop, resize, mask, extract motion latent.
     Returns: (resized_image_pil, masked_image_pil, motion_latent_tensor)

@@ -1,0 +1,6 @@
+# All three modes. Use a matching torch/torchvision/torchaudio set.
+-r requirements-webrtc.txt
+mediapipe==0.10.35
+protobuf==5.29.6
+pipecat-ai==1.6.0
+funasr==1.4.30

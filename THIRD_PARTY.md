@@ -35,3 +35,19 @@ is attributed to the OpenVA listener project. Its SHA256 is
 See [training data](https://huggingface.co/datasets/xinxin713/openva-listener-494)
 and the [host license status](https://github.com/Aent-8/Openva-Dialogue-GPT-Live/blob/519d81edbe88bb1a2e53c13ec9413c11ddbd7186/LICENSE_STATUS.md).
 This integration does not grant additional rights to upstream code, models or media.
+
+## OpenVA cascade
+
+Mode 3 adapts the custom cascade files under `dialogue/pipecat_dystream/`,
+the official VoxCPM2 backend in `dialogue/voice_service/`, inference memory
+helpers, tracing, the 20786 preset and selected tests from
+[XinchengSun/OpenVA-Dialogue](https://github.com/XinchengSun/OpenVA-Dialogue/tree/6c6d96629ec2081c0d7ceb3de25ffa8d4fd825cf).
+The shared WebRTC transport, role gate, optional HD-LIA loader and launch
+lifecycle are integrated here. See the upstream
+[license status](https://github.com/XinchengSun/OpenVA-Dialogue/blob/6c6d96629ec2081c0d7ceb3de25ffa8d4fd825cf/LICENSE_STATUS.md).
+Mode 3 uses [Pipecat](https://github.com/pipecat-ai/pipecat),
+[FunASR](https://github.com/modelscope/FunASR),
+[Paraformer](https://huggingface.co/funasr/paraformer-zh-streaming/tree/609a2e83fe06c4db306c117e908b7bccbfade6f6)
+and [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2/tree/32279effe8c19989596f05d353d1447f51d9e915).
+These upstream speech models are downloaded separately. Users supply their own
+authorized voice reference and LLM access. HD-LIA is optional and not distributed.

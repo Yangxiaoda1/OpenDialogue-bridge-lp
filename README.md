@@ -6,7 +6,7 @@
 |---|---|---|
 | `--mode 1` | GPT-Live → DyStream → LIA | 原版渲染，默认关闭倾听增强 |
 | `--mode 2` | GPT-Live → DyStream → Bridge → LivePortrait | Joint 20K，默认开启 RGLA 1500 倾听增强 |
-| `--mode 3` | ASR + VAD + LLM + TTS → DyStream | 预留，等待接入，暂不可运行 |
+| `--mode 3` | Paraformer + Silero VAD → LLM → VoxCPM2 → DyStream + LIA | 已接入，默认开启 RGLA 1500，可选 HD-LIA |
 
 ```text
 原版  Audio → DyStream → 512 维动作 → LIA → 视频
@@ -15,9 +15,11 @@
 
 前两版共用 GPT-Live、音频生成、DyStream 主干和 WebRTC。第二版在你说话时减少数字人跟着张嘴的情况，数字人回复或空闲时关闭倾听适配器。
 
+三版共用网页、麦克风和打断控制。模式 3 使用独立的文本模型和本地语音合成，无需 GPT-Live 权限。
+
 ## 安装
 
-使用 Linux、Python 3.12、NVIDIA GPU 和 FFmpeg，先安装与 GPU 匹配的 CUDA 版 PyTorch 和 torchvision。对话代码已内置，无需另下 OpenVA 源码或打补丁。以下命令在本仓库根目录运行。
+使用 Linux、Python 3.12、NVIDIA GPU 和 FFmpeg，先安装与 GPU 匹配的 CUDA 版 PyTorch 和 torchvision。对话代码已内置，无需另下 OpenVA 源码或打补丁。以下命令在本仓库根目录运行。仅使用前两版按下方安装。要运行模式 3 或全部三版，请直接按 [级联安装指南](CASCADE.md) 安装。
 
 ```bash
 python -m pip install -r requirements-realtime.txt
@@ -34,20 +36,23 @@ python -m bridge_lp.weights --download --listener
 
 ## 开始对话
 
-复制 `.env.example` 为 `.env`，填写 `GPT_LIVE_API_KEY` 和服务地址 `GPT_LIVE_BASE_URL`。需要支持 `gpt-live-1.1` 和 `/v1/live/sessions` 协议的服务权限。只有普通聊天 API 权限可能无法连接。
+复制 `.env.example` 为 `.env`。模式 1 和 2 填写 `GPT_LIVE_API_KEY` 和服务地址 `GPT_LIVE_BASE_URL`。需要支持 `gpt-live-1.1` 和 `/v1/live/sessions` 协议的服务权限。只有普通聊天 API 权限可能无法连接。
 
 ```bash
 # 先检查本地环境，可不填密钥
 python realtime.py --mode 2 --image portrait.jpg --check
 
-# 两条命令选一条运行
+# 按已安装的模式选一条运行
 python realtime.py --mode 1 --image portrait.jpg
 python realtime.py --mode 2 --image portrait.jpg
+python realtime.py --mode 3 --image portrait.jpg
 ```
+
+模式 3 在 `.env` 中设置 `PIPECAT_LLM_BASE_URL`、`PIPECAT_LLM_MODEL`、`PIPECAT_LLM_API_KEY` 和已授权的音色参考文件 `VOXCPM2_PROMPT_WAV`。
 
 打开 [本机对话页](http://127.0.0.1:7862)，等待模型就绪，点击“开始对话”并允许麦克风。每个服务同时支持一个会话。切换版本时重启服务。用 `--no-listener` 可关闭倾听增强，用 `--port` 可改端口。
 
-远程部署需 HTTPS、访问控制和可达的 WebRTC UDP 端口。只转发网页的 TCP 端口无法保证音视频连通。麦克风音频会发送到配置的 GPT-Live 服务，密钥只填在服务端。
+远程部署需 HTTPS、访问控制和可达的 WebRTC UDP 端口。只转发网页的 TCP 端口无法保证音视频连通。模式 1 和 2 将麦克风音频发送到 GPT-Live。模式 3 在本地识别语音，向配置的 LLM 发送文本和对话历史。密钥只填在服务端。
 
 ## 离线生成视频
 
@@ -69,8 +74,8 @@ python -m bridge_lp.infer --image portrait.jpg --audio speech.wav --listen --out
 
 ### 对话入口和部署
 
-- 在源码目录安装并运行。入口 `realtime.py` 读取仓库根目录的 `.env`，已有进程环境变量优先。启动后工作目录为 `dialogue/`。原版与 Joint 分别选择 `dual_gpu_mic_realtime_ui_v8_playbuffer.render_worker` 与 `bridge_lp.worker.render_worker`。模式 3 在解析参数时明确退出，不会回退到 GPT-Live。后续将 ASR、VAD、LLM 和 TTS 接入会话层，复用音频和动作队列。
-- 两版默认单卡。用 `CUDA_VISIBLE_DEVICES=0,1 MOTION_GPU=0 RENDER_GPU=1` 将动作和渲染分到两张卡。实时默认 `DENOISING_STEPS=1`、`HOP_MS=200`、`FEATURE_LAG_FRAMES=1`、`PIPE_FRAME_STRIDE=1`、`WEBRTC_AUDIO_SYNC_DELAY_MS=80`。模式 1 加 `--listener` 也可启用倾听适配器，需要 `step_001500.pt`。
+- 在源码目录安装并运行。入口 `realtime.py` 读取仓库根目录的 `.env`，已有进程环境变量优先。启动后工作目录为 `dialogue/`。原版与 Joint 分别选择 `dual_gpu_mic_realtime_ui_v8_playbuffer.render_worker` 与 `bridge_lp.worker.render_worker`。模式 3 通过 `cascade_runtime.py` 启动本地 TTS 并加载 ASR，以 `PipecatMSESession` 管理每次通话，复用 DyStream 队列与 WebRTC。参见 [级联实现与验证](CASCADE.md)。
+- 三版默认单卡。用 `CUDA_VISIBLE_DEVICES=0,1 MOTION_GPU=0 RENDER_GPU=1` 将动作和渲染分到两张卡。实时默认 `DENOISING_STEPS=1`、`HOP_MS=200`、`FEATURE_LAG_FRAMES=1`、`PIPE_FRAME_STRIDE=1`、`WEBRTC_AUDIO_SYNC_DELAY_MS=80`。模式 1 加 `--listener` 也可启用倾听适配器，需要 `step_001500.pt`。
 - 服务入口在 `dialogue/gptlive_webrtc_server.py`。网页请求 `POST /api/offer`，通过 WebRTC 上传麦克风并接收 H.264 和 Opus，支持数据通道或 `POST /api/interrupt` 打断。新会话会关闭旧会话。用 `GET /health` 检查 `status`、`frame_ready`、`workers`、`renderer`、`rgla` 及连通后的 `dialog_session.ready`。预热时返回 503。默认关闭会话日志文件和截图。
 - 服务器默认仅监听 127.0.0.1。远程部署时在受保护的 HTTPS 反代后使用 `--host`。默认直连保留网卡地址。需要中继时检查 `dialogue/tools/webrtc_udp_relay.py`，设置 `WEBRTC_LOCAL_IP` 为 GPU 机可用网卡地址、`WEBRTC_PUBLIC_IP` 为浏览器可达的地址、`WEBRTC_UDP_RELAY_URL` 为内部中继控制地址。中继控制端口仅供内网访问。部署方需配置网络和访问控制。
 - GPT-Live 使用 24 kHz PCM16 收发，动作由 16 kHz 音频驱动。保留可选 MeanVC2 接口，默认关闭，启用需另备 MeanVC2 代码、权重、torchaudio 和已授权的音色特征。常规运行无需这些文件。
@@ -81,7 +86,7 @@ python -m bridge_lp.infer --image portrait.jpg --audio speech.wav --listen --out
 - 先折叠 EMA，再用宿主 `research/listener/step1500/openva1500` 的加载器校验基座与 `step_001500.pt`，最后捕获 CUDA Graph。rank 8 旁路只修改 `audio_other_proj`。用 `RGLA_CKPT` 指定权重路径。不得把适配器合并到原权重。
 - `ENGINE_LISTENER_AUDIO=1` 允许宿主把用户音频送到 `samples_other`。检查用户讲话时日志是否出现 `mode=USER_SPEAKING` 且 `other_rms` 非零。RoleGate 按采样数排队，每个输出帧消费 640 个采样点，按帧首采样对应的角色选择旁路。切换到回复时保留原有动作历史。打断时清除未消费的角色，保留的滞后帧按空闲处理。
 - 相同输入、相同历史和相同噪声下，回复可绕过适配器。连续对话中两组此前的倾听历史不同，回复动作可能不同。离线 `--listen` 采用实验的 50 帧预热和 20 帧开场锚定，原声保留在 MP4 中。线上沿用宿主的麦克风稳压和开场流程。
-- 试验数据见 [listener.csv](metrics/listener.csv) 与 [listener_checks.csv](metrics/listener_checks.csv)。两版均已在 B300 上使用本地模拟 GPT-Live 服务和真实 WebRTC 客户端测试两轮声音与画面、打断和继续回复。真实云端授权、浏览器和公网 UDP 仍须在目标环境联调。
+- 试验数据见 [listener.csv](metrics/listener.csv) 与 [listener_checks.csv](metrics/listener_checks.csv)。两版均已在 B300 上使用本地模拟 GPT-Live 服务和真实 WebRTC 客户端测试两轮声音与画面、打断和继续回复。Chromium 已在本机回环测试。真实云端授权和公网 UDP 仍须在目标环境联调。
 
 ### 上游与权重
 
