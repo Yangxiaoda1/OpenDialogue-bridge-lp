@@ -18,3 +18,14 @@ Training also uses the upstream LivePortrait warping and generator checkpoints,
 These pretrained assets are fetched separately. The audio CLI uses an existing
 [Openva-Dialogue-GPT-Live](https://github.com/Aent-8/Openva-Dialogue-GPT-Live)
 checkout with DyStream and Wav2Vec2 weights. No source videos are included.
+
+## Listener adaptation
+
+The optional RGLA integration uses the loader in the pinned host's
+[research/listener/step1500](https://github.com/Aent-8/Openva-Dialogue-GPT-Live/tree/519d81edbe88bb1a2e53c13ec9413c11ddbd7186/research/listener/step1500).
+The original [step_001500.pt](https://github.com/XinchengSun/closed-avatar-eval-kit/tree/main/ours_listener_lora1500)
+is attributed to the OpenVA listener project. Its SHA256 is
+`c6e9d2e7cc82ff84a419d78d0c7ae85d56adb2540f147de24e5ec44209afc466`.
+See [training data](https://huggingface.co/datasets/xinxin713/openva-listener-494)
+and the [host license status](https://github.com/Aent-8/Openva-Dialogue-GPT-Live/blob/519d81edbe88bb1a2e53c13ec9413c11ddbd7186/LICENSE_STATUS.md).
+This integration does not grant additional rights to upstream code, models or media.

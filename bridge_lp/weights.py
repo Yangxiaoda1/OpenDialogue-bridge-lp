@@ -10,6 +10,8 @@ import shutil
 
 BRIDGE_FILE = "bridge_lp_joint_step20000.pt"
 BRIDGE_STEP = 20000
+LISTENER_FILE = "step_001500.pt"
+LISTENER_SHA = "c6e9d2e7cc82ff84a419d78d0c7ae85d56adb2540f147de24e5ec44209afc466"
 BRIDGE_SHA = "df9395830bdb06752a2c1f6f20b853b790f24b10a72c330b661854700ee18472"
 LP_REV = "82a4fa6735ca58432b6ce39301b4b9ee066dea47"
 LP_URL = f"https://huggingface.co/KlingTeam/LivePortrait/resolve/{LP_REV}/liveportrait/base_models/"
@@ -50,6 +52,11 @@ def paths(bridge=None, lp_dir=None):
     return Path(bridge).expanduser(), Path(lp_dir).expanduser()
 
 
+def listener_path(path=None):
+    default = Path(__file__).resolve().parents[2] / "hf" / LISTENER_FILE
+    return Path(path or os.getenv("RGLA_CKPT") or default).expanduser()
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--download", action="store_true", help="Fetch missing assets")
@@ -58,6 +65,7 @@ def main():
         action="store_true",
         help="Prepare training assets instead of checking Joint 20K",
     )
+    cli.add_argument("--listener", action="store_true", help="Also verify RGLA 1500")
     cli.add_argument("--lp-dir")
     cli.add_argument("--bridge")
     args = cli.parse_args()
@@ -84,6 +92,9 @@ def main():
                 tmp.unlink(missing_ok=True)
         check(path, digest)
         print("OK", path)
+    if args.listener:
+        check(listener_path(), LISTENER_SHA)
+        print("OK", listener_path(), "(RGLA 1500)")
     if args.training:
         return
     check(bridge, BRIDGE_SHA)

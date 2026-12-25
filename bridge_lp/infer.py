@@ -147,12 +147,26 @@ def main():
     parser.add_argument(
         "--cropped", action="store_true", help="Use an aligned 512x512 crop directly"
     )
-    parser.add_argument("--steps", type=int, default=10)
+    parser.add_argument(
+        "--listen",
+        action="store_true",
+        help="Treat the audio as the other speaker (CUDA)",
+    )
+    parser.add_argument(
+        "--no-rgla", action="store_true", help="Run --listen without the adapter"
+    )
+    parser.add_argument(
+        "--steps", type=int, help="Defaults to 10 for speech and 1 for listening"
+    )
     parser.add_argument("--chunk", type=int, default=5)
     parser.add_argument(
         "--trained", type=Path, help="Use a local Joint checkpoint from training.joint"
     )
     args = parser.parse_args()
+    if args.no_rgla and not args.listen:
+        parser.error("--no-rgla requires --listen")
+    if args.steps is None:
+        args.steps = 1 if args.listen else 10
     if not args.host or min(args.steps, args.chunk) < 1:
         parser.error("Set DYSTREAM_ROOT or --host and use positive --steps and --chunk")
     if args.output.exists() or args.output.suffix.lower() != ".mp4":
@@ -169,7 +183,15 @@ def main():
             anchor = app._vis_ctx["motion_encoder"](x)[0].reshape(1, 512)
     else:
         image, _, anchor = app.process_image(image)
-    motion = predict(app, anchor, samples, args.steps)
+    if args.listen:
+        from .listener import predict_listener
+
+        torch.manual_seed(2600)
+        motion = predict_listener(
+            app, anchor, samples, enabled=not args.no_rgla, steps=args.steps
+        )
+    else:
+        motion = predict(app, anchor, samples, args.steps)
     renderer = BridgeLPRenderer(image, anchor=anchor, trained=args.trained)
     encode(renderer, motion, args.audio, args.output, args.chunk)
     print(f"{args.output}  {motion.shape[1]} frames at 25 fps")

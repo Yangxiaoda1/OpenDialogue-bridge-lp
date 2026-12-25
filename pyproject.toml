@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "opendialogue-bridge-lp"
-version = "1.0.0"
+version = "1.1.0"
 description = "Streaming DyStream motion to LivePortrait, Bridge + LivePortrait joint step 20000"
 readme = "README.md"
 requires-python = ">=3.10"

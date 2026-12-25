@@ -1,0 +1,89 @@
+--- a/omni_avatar_interactive_v2.py
++++ b/omni_avatar_interactive_v2.py
+@@ -21,7 +21,10 @@
+ import app
+
+ _STEP1500_WEIGHT = Path(__file__).resolve().parent / "research/listener/step1500/weights/step_001500.pt"
+-if os.getenv("OPENVA_LISTENER_STEP1500", "").strip().lower() in {"1", "true", "yes"} or _STEP1500_WEIGHT.is_file():
++if "OPENVA_RGLA" in os.environ:
++    # Explicit 0 also bypasses the legacy always-on loader for a clean baseline.
++    import dual_gpu_mic_realtime_ui_v8_playbuffer as base
++elif os.getenv("OPENVA_LISTENER_STEP1500", "").strip().lower() in {"1", "true", "yes"} or _STEP1500_WEIGHT.is_file():
+     import dual_gpu_step1500 as base
+ else:
+     import dual_gpu_mic_realtime_ui_v8_playbuffer as base
+--- a/dual_gpu_mic_realtime_ui_v8_playbuffer.py
++++ b/dual_gpu_mic_realtime_ui_v8_playbuffer.py
+@@ -62,6 +62,9 @@
+     device = app.DEVICE
+
+     print(f"[MOTION_GPU{args.motion_gpu}] loading DyStream model...", flush=True)
++    use_rgla = os.getenv("OPENVA_RGLA") == "1"
++    if use_rgla:
++        os.environ["DYSTREAM_FOLD_EMA"] = "1"
+     app.load_dystream_model()
+
+     model = app._dystream_model
+@@ -72,6 +75,10 @@
+
+     samples_per_frame = int(audio_sr / pose_fps)
+     hop_samples = int(audio_sr * args.hop_ms / 1000)
++    gate = None
++    if use_rgla:
++        from bridge_lp.listener import install_listener, RoleGate
++        gate = RoleGate(install_listener(app), samples_per_frame)
+
+     window = int(model.cfg.cbh_window_length)
+     context_frames = int(model.inpainting_length)
+@@ -297,6 +304,8 @@
+         current_mode = "IDLE_NO_USER"
+         current_turn_id = 0
+         listening_controller.reset()
++        if gate is not None:
++            gate.reset(len(real_audio) - generated_idx * samples_per_frame)
+
+     def compact_stream_history(trigger="requested"):
+         """Bound cumulative audio cost while preserving recurrent motion state."""
+@@ -375,6 +384,8 @@
+                     elif chunk_other.shape[0] > chunk.shape[0]:
+                         chunk_other = chunk_other[:chunk.shape[0]]
+
++                if gate is not None:
++                    gate.feed(current_mode, len(chunk))
+                 pending = np.concatenate([pending, chunk], axis=0)
+                 pending_other = np.concatenate([pending_other, chunk_other], axis=0)
+             except queue.Empty:
+@@ -462,19 +473,20 @@
+                     audio_slice = audio_tensor[:, audio_slice_start:audio_slice_start + audio_slice_len]
+                     audio_slice_other = audio_other_tensor[:, audio_slice_start:audio_slice_start + audio_slice_len]
+
+-                    out1 = model.one_clip_only_inference_cuda_graph(
+-                        per_compute_audio_feature=audio_feat[:, start_idx:end_idx],
+-                        per_compute_audio_other_feature=audio_other_feat[:, start_idx:end_idx],
+-                        past_audio_self=past_audio,
+-                        audio_self=audio_slice,
+-                        past_audio_other=past_audio_other,
+-                        audio_other=audio_slice_other,
+-                        past_motion=past_motion,
+-                        gen_frames=1,
+-                        anchor_latent=anchor_motion,
+-                        noise_scheduler=noise_scheduler,
+-                        num_inference_steps=args.denoising_steps,
+-                    )
++                    with gate.next_frame() if gate is not None else nullcontext():
++                        out1 = model.one_clip_only_inference_cuda_graph(
++                            per_compute_audio_feature=audio_feat[:, start_idx:end_idx],
++                            per_compute_audio_other_feature=audio_other_feat[:, start_idx:end_idx],
++                            past_audio_self=past_audio,
++                            audio_self=audio_slice,
++                            past_audio_other=past_audio_other,
++                            audio_other=audio_slice_other,
++                            past_motion=past_motion,
++                            gen_frames=1,
++                            anchor_latent=anchor_motion,
++                            noise_scheduler=noise_scheduler,
++                            num_inference_steps=args.denoising_steps,
++                        )
+
+                     anchor_blend = 0.0
+                     if current_mode == "IDLE_NO_USER":
