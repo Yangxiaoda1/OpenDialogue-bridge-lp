@@ -99,7 +99,9 @@ def extract(args):
     p = weights / "face_landmarker.task"
     check(p, TRAIN_SHA[p.name])
     landmarks.setup(p)
-    app = load_host(directory("DYSTREAM_ROOT"))
+    app = load_host(
+        os.getenv("DYSTREAM_ROOT") or Path(__file__).resolve().parents[1] / "dialogue"
+    )
     encoder = app._vis_ctx["motion_encoder"].eval().requires_grad_(False)
     teacher = NativeTeacher(weights).to(app.DEVICE)
     fast = None

@@ -15,9 +15,15 @@ Training also uses the upstream LivePortrait warping and generator checkpoints,
 [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker),
 [facenet-pytorch VGGFace2](https://github.com/timesler/facenet-pytorch),
 [LPIPS](https://github.com/richzhang/PerceptualSimilarity) and torchvision VGG16.
-These pretrained assets are fetched separately. The audio CLI uses an existing
+These pretrained assets are fetched separately. The offline CLI and real-time modes use an embedded subset of
 [Openva-Dialogue-GPT-Live](https://github.com/Aent-8/Openva-Dialogue-GPT-Live)
-checkout with DyStream and Wav2Vec2 weights. No source videos are included.
+at revision `519d81edbe88bb1a2e53c13ec9413c11ddbd7186`, modified for renderer selection,
+role-gated listening and direct WebRTC. See the [inherited notices](dialogue/THIRD_PARTY_NOTICES.md)
+and [license status](dialogue/LICENSE_STATUS.md). DyStream and Wav2Vec2 weights are
+downloaded from their original sources. No reference photos or recordings are included.
+The real-time modes also use [aiortc](https://github.com/aiortc/aiortc)
+and [Silero VAD](https://github.com/snakers4/silero-vad). Voice conversion via
+[MeanVC2](https://github.com/ASLP-lab/MeanVC2) is optional and requires separate assets.
 
 ## Listener adaptation
 

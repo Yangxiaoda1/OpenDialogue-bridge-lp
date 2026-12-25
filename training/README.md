@@ -4,21 +4,15 @@
 
 ## 环境与上游模型
 
-命令在本包的 `git/` 目录运行。使用 Linux、Python 3.12、带 libx264 和 AAC 的 FFmpeg。已有可运行的 Openva-Dialogue-GPT-Live 环境可沿用。新环境先安装适配 GPU 的 PyTorch 和 torchvision 配套版本，例如 PyTorch 2.10 与 torchvision 0.25。选择支持设备架构的 CUDA 构建。以下为离线推理所需的宿主代码和依赖，全双工服务另用原项目的启动环境。
+命令在本包的 `git/` 目录运行。使用 Linux、Python 3.12、带 libx264 和 AAC 的 FFmpeg。已有可运行的 Openva-Dialogue-GPT-Live 环境可沿用。新环境先安装适配 GPU 的 PyTorch 和 torchvision 配套版本，例如 PyTorch 2.10 与 torchvision 0.25。选择支持设备架构的 CUDA 构建。内置 DyStream 代码，离线推理和训练默认使用 `dialogue/`。如已按主说明安装实时依赖，可跳过这里的安装步骤。
 
 ```bash
-# 已有指定版本的源码时跳过 clone 和 checkout，直接设置 DYSTREAM_ROOT
-git clone https://github.com/Aent-8/Openva-Dialogue-GPT-Live.git ../Openva-Dialogue-GPT-Live
-export DYSTREAM_ROOT="$(realpath ../Openva-Dialogue-GPT-Live)"
-git -C "$DYSTREAM_ROOT" checkout --detach 519d81edbe88bb1a2e53c13ec9413c11ddbd7186
-# 新环境安装下行的宿主依赖，现有可用环境可跳过
 python -m pip install -r requirements-host.txt
 python -m pip install -e .
-python "$DYSTREAM_ROOT/scripts/setup_weights.py" --model dystream-motion \
-  --model dystream-lia-renderer --model wav2vec2-base-960h download
+python dialogue/scripts/setup_weights.py download
 ```
 
-如仓库受限，请使用交付方授权提供的同版本源码。仅做训练时宿主权重只需 `--model dystream-lia-renderer`。首次载入 LIA 或 LPIPS 可能下载 torchvision 的 VGG16，离线环境预先把 `vgg16-397923af.pth` 放入 `$TORCH_HOME/hub/checkpoints/`。可在联网环境先执行 `python -c "import lpips; lpips.LPIPS(net='vgg')"`。
+仅做训练时宿主权重只需 `--model dystream-lia-renderer`。首次载入 LIA 或 LPIPS 可能下载 torchvision 的 VGG16，离线环境预先把 `vgg16-397923af.pth` 放入 `$TORCH_HOME/hub/checkpoints/`。可在联网环境先执行 `python -c "import lpips; lpips.LPIPS(net='vgg')"`。
 
 训练另需 PyAV、FaceNet、四份 LP 权重、MediaPipe 关键点和 VGGFace2。已安装 torch、torchvision、numpy、Pillow、requests、tqdm 后单独装 FaceNet，以保留现有 PyTorch 版本。仅做默认 20K 推理时返回[主说明](../README.md)，跳过后续步骤。
 

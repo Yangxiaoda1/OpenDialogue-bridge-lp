@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenDialogue · GPT-Live</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b1120; color: #e2e8f0; }
+    main { width: min(92vw, 680px); text-align: center; padding: 20px 0; }
+    h1 { font-size: 20px; margin: 0 0 8px; font-weight: 600; }
+    #status { min-height: 22px; color: #94a3b8; font-size: 14px; margin: 0 0 14px; }
+    .avatar {
+      position: relative; width: min(82vw, 512px); aspect-ratio: 1; margin: 0 auto;
+      overflow: hidden; border-radius: 18px; background: #020617;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+    .avatar video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    #video { opacity: 0; transition: opacity 160ms ease; }
+    .avatar.showLive #video { opacity: 1; }
+    .controls { margin-top: 16px; display: flex; gap: 12px; justify-content: center; }
+    button {
+      padding: 10px 24px; border: 0; border-radius: 999px; font-size: 15px;
+      cursor: pointer; font-weight: 500;
+    }
+    #connectBtn { background: #2563eb; color: #fff; }
+    #connectBtn.active { background: #475569; }
+    #interruptBtn { background: #dc2626; color: #fff; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .stats {
+      margin: 14px auto 0; max-width: 512px; display: grid;
+      grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 12px;
+    }
+    .stat { background: #1e293b; border-radius: 10px; padding: 8px 6px; }
+    .stat .label { color: #94a3b8; display: block; margin-bottom: 3px; }
+    .stat .val { font-size: 14px; font-weight: 600; color: #38bdf8; }
+    #log {
+      margin: 14px auto 0; max-width: 512px; height: 110px; overflow-y: auto;
+      text-align: left; background: #020617; border-radius: 10px; padding: 8px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="pipeline">OpenDialogue · GPT-Live</h1>
+    <p id="status">正在检查模型…</p>
+    <div id="avatar" class="avatar">
+      <video id="video" autoplay playsinline></video>
+    </div>
+    <div class="controls">
+      <button id="connectBtn" disabled>开始对话</button>
+      <button id="interruptBtn" disabled>打断回复</button>
+    </div>
+    <p id="micInput" style="font-size:12px;color:#94a3b8;margin:12px 0 0">麦克风：未连接</p>
+    <div class="stats">
+      <div class="stat"><span class="label">UDP RTT</span><span id="statRtt" class="val">--</span></div>
+      <div class="stat"><span class="label">A/V 同步差</span><span id="statJitter" class="val">--</span></div>
+      <div class="stat"><span class="label">视频帧率</span><span id="statFps" class="val">--</span></div>
+      <div class="stat"><span class="label">丢包数</span><span id="statLoss" class="val">--</span></div>
+    </div>
+    <pre id="log"></pre>
+  </main>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const connectBtn = document.getElementById('connectBtn');
+    const interruptBtn = document.getElementById('interruptBtn');
+    const avatarEl = document.getElementById('avatar');
+    const videoEl = document.getElementById('video');
+    const logEl = document.getElementById('log');
+    const statRtt = document.getElementById('statRtt');
+    const statJitter = document.getElementById('statJitter');
+    const statFps = document.getElementById('statFps');
+    const statLoss = document.getElementById('statLoss');
+    const micInputEl = document.getElementById('micInput');
+
+    let pc = null;
+    let dc = null;
+    let audioSender = null;
+    let localStream = null;
+    let remoteStream = null;
+    let statsTimer = null;
+    let prevAudioJb = null;
+    let prevVideoJb = null;
+
+    function addLog(msg) {
+      const t = new Date().toLocaleTimeString();
+      logEl.textContent += `[${t}] ${msg}\n`;
+      const lines = logEl.textContent.split('\n');
+      if (lines.length > 120) logEl.textContent = lines.slice(-80).join('\n');
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setStatus(text) {
+      statusEl.textContent = text;
+    }
+
+    function disconnect(msg = '已断开') {
+      audioSender = null;
+      if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+      if (dc) { try { dc.close(); } catch (_) {} dc = null; }
+      if (pc) { try { pc.close(); } catch (_) {} pc = null; }
+      if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+      videoEl.srcObject = null;
+      remoteStream = null;
+      prevAudioJb = null;
+      prevVideoJb = null;
+      avatarEl.classList.remove('showLive');
+      connectBtn.textContent = '开始对话';
+      connectBtn.classList.remove('active');
+      interruptBtn.disabled = true;
+      micInputEl.textContent = '麦克风：未连接';
+      setStatus(msg);
+      addLog(msg);
+    }
+
+    async function pollStats() {
+      if (!pc) return;
+      try {
+        const stats = await pc.getStats();
+        let rttMs = null;
+        let audioJitterMs = null;
+        let audioJbMs = null;
+        let videoJbMs = null;
+        let videoFps = null;
+        let totalLost = 0;
+        let micLevel = null;
+        let micPacketsSent = null;
+        stats.forEach(report => {
+          if (report.type === 'media-source' && report.kind === 'audio' && typeof report.audioLevel === 'number') {
+            micLevel = report.audioLevel;
+          }
+          if (report.type === 'outbound-rtp' && report.kind === 'audio') {
+            micPacketsSent = report.packetsSent;
+          }
+          if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime != null) {
+            rttMs = Math.round(report.currentRoundTripTime * 1000);
+          }
+          if (report.type === 'inbound-rtp' && report.kind === 'audio') {
+            if (report.jitter != null) audioJitterMs = Math.round(report.jitter * 1000);
+            if (report.jitterBufferDelay != null && report.jitterBufferEmittedCount > 0) {
+              if (prevAudioJb && report.jitterBufferEmittedCount > prevAudioJb.cnt) {
+                const dDelay = report.jitterBufferDelay - prevAudioJb.delay;
+                const dCnt = report.jitterBufferEmittedCount - prevAudioJb.cnt;
+                audioJbMs = Math.round((dDelay / dCnt) * 1000);
+              } else {
+                audioJbMs = Math.round((report.jitterBufferDelay / report.jitterBufferEmittedCount) * 1000);
+              }
+              prevAudioJb = { delay: report.jitterBufferDelay, cnt: report.jitterBufferEmittedCount };
+            }
+            if (report.packetsLost != null) totalLost += report.packetsLost;
+          }
+          if (report.type === 'inbound-rtp' && report.kind === 'video') {
+            if (report.framesPerSecond != null) videoFps = report.framesPerSecond;
+            if (report.jitterBufferDelay != null && report.jitterBufferEmittedCount > 0) {
+              if (prevVideoJb && report.jitterBufferEmittedCount > prevVideoJb.cnt) {
+                const dDelay = report.jitterBufferDelay - prevVideoJb.delay;
+                const dCnt = report.jitterBufferEmittedCount - prevVideoJb.cnt;
+                videoJbMs = Math.round((dDelay / dCnt) * 1000);
+              } else {
+                videoJbMs = Math.round((report.jitterBufferDelay / report.jitterBufferEmittedCount) * 1000);
+              }
+              prevVideoJb = { delay: report.jitterBufferDelay, cnt: report.jitterBufferEmittedCount };
+            }
+            if (report.packetsLost != null) totalLost += report.packetsLost;
+          }
+        });
+        const avJbSkewMs = (audioJbMs != null && videoJbMs != null) ? (audioJbMs - videoJbMs) : null;
+        if (rttMs != null) statRtt.textContent = `${rttMs} ms`;
+        if (avJbSkewMs != null) statJitter.textContent = `${avJbSkewMs >= 0 ? '+' : ''}${avJbSkewMs} ms`;
+        if (videoFps != null) statFps.textContent = `${videoFps} fps`;
+        statLoss.textContent = String(totalLost);
+        const micTrack = localStream?.getAudioTracks()[0];
+        const micDb = micLevel > 0 ? 20 * Math.log10(micLevel) : null;
+        const micLevelText = micLevel == null ? '音量读数不可用' : (micLevel === 0 ? '输入静音' : `输入 ${micDb.toFixed(1)} dBFS`);
+        const micState = micTrack?.muted ? '音轨静音' : (micTrack?.enabled === false ? '音轨已关闭' : micLevelText);
+        micInputEl.textContent = `${micTrack?.label || '麦克风'} · ${micState} · 已上行 ${micPacketsSent ?? '--'} 包`;
+        if (dc && dc.readyState === 'open' && rttMs != null) {
+          dc.send(JSON.stringify({
+            type: 'client_telemetry',
+            event: 'webrtc_stats',
+            buffered_ahead_ms: audioJitterMs ?? 0,
+            rtt_ms: rttMs,
+            audio_jb_ms: audioJbMs,
+            video_jb_ms: videoJbMs,
+            av_jb_skew_ms: avJbSkewMs,
+            video_fps: videoFps,
+            packets_lost: totalLost,
+            mic_audio_level: micLevel,
+            mic_packets_sent: micPacketsSent,
+            mic_track_label: micTrack?.label ?? '',
+            mic_track_enabled: micTrack?.enabled ?? null,
+            mic_track_muted: micTrack?.muted ?? null,
+          }));
+        }
+      } catch (_) {}
+    }
+
+    async function checkReady() {
+      try {
+        const resp = await fetch('/health', {cache: 'no-store'});
+        const info = await resp.json();
+        const model = info.renderer === 'bridge-lp' ? 'Bridge + LivePortrait' : 'DyStream + LIA';
+        document.getElementById('pipeline').textContent =
+          'GPT-Live · ' + model + (info.rgla ? ' · 倾听增强' : '');
+        if (resp.ok && info.frame_ready) {
+          connectBtn.disabled = false;
+          setStatus('模型已就绪，请点击开始对话');
+          return;
+        }
+        const workers = info.workers || {};
+        setStatus(workers.motion_alive && workers.render_alive
+          ? '正在加载模型，等待首帧…' : '模型进程未就绪，请检查服务日志');
+      } catch (_) {
+        setStatus('暂时无法连接服务，正在重试…');
+      }
+      setTimeout(checkReady, 2000);
+    }
+    checkReady();
+
+    async function connect() {
+      setStatus('正在请求麦克风并建立 WebRTC UDP 连接…');
+      connectBtn.disabled = true;
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('麦克风需要 HTTPS 或 localhost');
+        }
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+        const micTrack = localStream.getAudioTracks()[0];
+        addLog(`麦克风设备：${micTrack.label}，采样率：${micTrack.getSettings().sampleRate ?? '未知'}`);
+        micInputEl.textContent = `${micTrack.label || '麦克风'} · 等待输入读数`;
+        const connection = new RTCPeerConnection({ iceServers: [] });
+        pc = connection;
+
+        dc = connection.createDataChannel('control');
+        dc.onopen = () => addLog('control datachannel open');
+        dc.onmessage = ev => {
+          try {
+            const obj = JSON.parse(ev.data);
+            if (obj.type === 'assistant_turn_started') setStatus('助手正在回答（随时可直接插话）');
+            else if (obj.type === 'assistant_interrupted') setStatus('已打断，正在聆听…');
+          } catch (_) {}
+        };
+
+        remoteStream = null;
+        videoEl.muted = false;
+        videoEl.addEventListener('playing', () => avatarEl.classList.add('showLive'), { once: true });
+
+        const JITTER_TARGET_MS = 60;
+        connection.ontrack = event => {
+          // Bind browser-native unified msid MediaStream so WebRTC lip-sync stays active.
+          const inboundStream = (event.streams && event.streams[0]) || null;
+          if (inboundStream) {
+            if (videoEl.srcObject !== inboundStream) {
+              remoteStream = inboundStream;
+              videoEl.srcObject = inboundStream;
+            }
+          } else {
+            if (!remoteStream) {
+              remoteStream = new MediaStream();
+              videoEl.srcObject = remoteStream;
+            }
+            if (!remoteStream.getTracks().includes(event.track)) {
+              remoteStream.addTrack(event.track);
+            }
+          }
+          // Cap receiver jitter buffer target so post-spike audio/video buffers recover promptly.
+          const receiver = event.receiver;
+          let jbInfo = 'unsupported';
+          if (receiver) {
+            if ('jitterBufferTarget' in receiver) {
+              try {
+                receiver.jitterBufferTarget = JITTER_TARGET_MS;
+                jbInfo = `jitterBufferTarget=${JITTER_TARGET_MS}ms`;
+              } catch (_) {}
+            } else if ('playoutDelayHint' in receiver) {
+              try {
+                receiver.playoutDelayHint = JITTER_TARGET_MS / 1000;
+                jbInfo = `playoutDelayHint=${JITTER_TARGET_MS}ms`;
+              } catch (_) {}
+            }
+          }
+          videoEl.play().catch(e => addLog('media play: ' + e));
+          addLog(`${event.track.kind} track attached (${inboundStream ? 'native msid stream' : 'fallback stream'}, ${jbInfo})`);
+        };
+
+        connection.onconnectionstatechange = () => {
+          if (pc !== connection) return;
+          const st = connection.connectionState;
+          addLog(`connectionState=${st}`);
+          if (st === 'connected') {
+            setStatus('WebRTC UDP 已连通，可以直接说话');
+            interruptBtn.disabled = false;
+            statsTimer = setInterval(pollStats, 1500);
+          } else if (st === 'failed' || st === 'closed') {
+            disconnect(`连接结束 (${st})`);
+          }
+        };
+
+        const audioTransceiver = connection.addTransceiver(localStream.getAudioTracks()[0], { direction: 'sendrecv' });
+        audioSender = audioTransceiver.sender;
+        connection.addTransceiver('video', { direction: 'recvonly' });
+
+        const offer = await connection.createOffer();
+        await connection.setLocalDescription(offer);
+
+        // Wait briefly for local ICE gathering (max 800ms)
+        await new Promise(resolve => {
+          if (connection.iceGatheringState === 'complete') return resolve();
+          const timer = setTimeout(resolve, 800);
+          connection.addEventListener('icegatheringstatechange', () => {
+            if (connection.iceGatheringState === 'complete') {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+        });
+
+        addLog('sending SDP offer...');
+        const resp = await fetch('/api/offer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sdp: connection.localDescription.sdp,
+            type: connection.localDescription.type,
+          }),
+        });
+        if (!resp.ok) {
+          const detail = await resp.text();
+          throw new Error(`HTTP ${resp.status}: ${detail}`);
+        }
+        const answer = await resp.json();
+        await connection.setRemoteDescription(answer);
+        addLog('SDP answer applied; establishing UDP ICE...');
+        connectBtn.textContent = '断开连接';
+        connectBtn.classList.add('active');
+      } catch (err) {
+        addLog('connect failed: ' + err.message);
+        disconnect('连接失败：' + err.message);
+      } finally {
+        connectBtn.disabled = false;
+      }
+    }
+
+    connectBtn.onclick = () => {
+      if (pc) disconnect('手动断开');
+      else connect();
+    };
+
+    interruptBtn.onclick = () => {
+      if (dc && dc.readyState === 'open') {
+        dc.send(JSON.stringify({ type: 'interrupt' }));
+      } else {
+        fetch('/api/interrupt', { method: 'POST' }).catch(() => {});
+      }
+      addLog('manual interrupt sent');
+    };
+  </script>
+</body>
+</html>

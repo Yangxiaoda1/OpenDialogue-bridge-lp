@@ -18,3 +18,11 @@ checkpoints/
 *.mp4
 *.png
 *.jpg
+.env.*
+!.env.example
+dialogue/logs/
+dialogue/assets/
+dialogue/tools/hf_models/**/*.bin
+dialogue/tools/pretrained_model/*.ckpt
+*.wav
+*.webm

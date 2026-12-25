@@ -1,0 +1,15 @@
+-r requirements-host.txt
+aiortc==1.14.0
+av==16.1.0
+aiohttp>=3.10,<4
+fastapi==0.121.3
+uvicorn>=0.32,<1
+websockets==15.0.1
+python-dotenv>=1.0
+silero-vad==6.3
+onnxruntime>=1.18
+soundfile>=0.13
+
+# Tested DTLS stack for aiortc 1.14 on Python 3.12
+pyOpenSSL==25.3.0
+cryptography>=46.0.5,<47

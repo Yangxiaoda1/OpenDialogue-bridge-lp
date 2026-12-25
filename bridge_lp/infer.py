@@ -139,7 +139,10 @@ def encode(renderer, motion, audio, output, chunk):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--host", default=os.getenv("DYSTREAM_ROOT"), help="GPT-Live checkout"
+        "--host",
+        default=os.getenv("DYSTREAM_ROOT")
+        or str(Path(__file__).resolve().parents[1] / "dialogue"),
+        help="GPT-Live checkout",
     )
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--audio", type=Path, required=True)
